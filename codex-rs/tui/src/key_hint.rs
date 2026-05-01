@@ -78,6 +78,7 @@ fn c0_control_char_to_ctrl_char(ch: char) -> Option<char> {
     match ch {
         '\u{0002}' => Some('b'),
         '\u{0006}' => Some('f'),
+        '\u{000a}' => Some('j'),
         '\u{000e}' => Some('n'),
         '\u{0010}' => Some('p'),
         '\u{0012}' => Some('r'),
@@ -246,6 +247,15 @@ mod tests {
 
         assert!(binding.is_press(KeyEvent::new(KeyCode::Char('\u{0010}'), KeyModifiers::NONE)));
         assert!(!binding.is_press(KeyEvent::new(KeyCode::Char('\u{0010}'), KeyModifiers::ALT)));
+
+        let newline_binding = ctrl(KeyCode::Char('j'));
+
+        assert!(
+            newline_binding.is_press(KeyEvent::new(KeyCode::Char('\u{000a}'), KeyModifiers::NONE))
+        );
+        assert!(
+            !newline_binding.is_press(KeyEvent::new(KeyCode::Char('\u{000a}'), KeyModifiers::ALT))
+        );
     }
 
     #[test]
