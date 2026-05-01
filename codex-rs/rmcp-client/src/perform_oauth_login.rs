@@ -7,7 +7,6 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
-use reqwest::ClientBuilder;
 use reqwest::Url;
 use rmcp::transport::auth::OAuthState;
 use tiny_http::Response;
@@ -20,8 +19,8 @@ use crate::StoredOAuthTokens;
 use crate::WrappedOAuthTokenResponse;
 use crate::oauth::compute_expires_at_millis;
 use crate::save_oauth_tokens;
-use crate::utils::apply_default_headers;
 use crate::utils::build_default_headers;
+use crate::utils::build_rmcp_oauth_http_client;
 use codex_config::types::OAuthCredentialsStoreMode;
 
 struct OauthHeaders {
@@ -438,7 +437,7 @@ impl OauthLoginFlow {
             env_http_headers,
         } = headers;
         let default_headers = build_default_headers(http_headers, env_http_headers)?;
-        let http_client = apply_default_headers(ClientBuilder::new(), &default_headers).build()?;
+        let http_client = build_rmcp_oauth_http_client(&default_headers)?;
 
         let mut oauth_state = OAuthState::new(server_url, Some(http_client)).await?;
         let scope_refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
@@ -573,13 +572,22 @@ fn append_query_param(url: &str, key: &str, value: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use codex_config::types::OAuthCredentialsStoreMode;
     use pretty_assertions::assert_eq;
+    use serde_json::Value;
+    use serde_json::json;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
 
     use super::CallbackOutcome;
     use super::OAuthProviderError;
     use super::append_query_param;
     use super::callback_path_from_redirect_uri;
     use super::parse_oauth_callback;
+    use super::perform_oauth_login_return_url;
 
     #[test]
     fn parse_oauth_callback_accepts_default_path() {
@@ -652,5 +660,76 @@ mod tests {
         let url = append_query_param("not a url", "resource", Some("api/resource"));
 
         assert_eq!(url, "not a url?resource=api%2Fresource");
+    }
+
+    #[tokio::test]
+    async fn oauth_dynamic_registration_includes_requested_scopes() {
+        let server = MockServer::start().await;
+        let issuer = server.uri();
+        let scopes = vec![
+            "https://www.fastmail.com/dev/mcp".to_string(),
+            "offline_access".to_string(),
+        ];
+
+        Mock::given(method("GET"))
+            .and(path("/.well-known/oauth-authorization-server"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": issuer,
+                "authorization_endpoint": format!("{issuer}/authorize"),
+                "token_endpoint": format!("{issuer}/token"),
+                "registration_endpoint": format!("{issuer}/oauth/register"),
+                "response_types_supported": ["code"],
+                "scopes_supported": scopes,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/register"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "client_id": "registered-client",
+                "redirect_uris": [],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let handle = perform_oauth_login_return_url(
+            "fastmail",
+            &issuer,
+            OAuthCredentialsStoreMode::File,
+            None,
+            None,
+            &scopes,
+            None,
+            Some(1),
+            None,
+            None,
+        )
+        .await
+        .expect("OAuth login should start");
+
+        let registration_body = server
+            .received_requests()
+            .await
+            .expect("request recording should be enabled")
+            .into_iter()
+            .find(|request| request.url.path() == "/oauth/register")
+            .expect("dynamic registration request should be sent")
+            .body_json::<Value>()
+            .expect("registration request should be JSON");
+
+        assert_eq!(
+            registration_body["scope"],
+            "https://www.fastmail.com/dev/mcp offline_access"
+        );
+
+        let result = handle.wait().await;
+        assert!(
+            result
+                .expect_err("test does not complete the OAuth callback")
+                .to_string()
+                .contains("timed out waiting for OAuth callback")
+        );
     }
 }

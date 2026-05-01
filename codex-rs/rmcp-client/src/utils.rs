@@ -1,3 +1,4 @@
+use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use codex_config::types::McpServerEnvVar;
@@ -8,6 +9,11 @@ use reqwest::header::HeaderValue;
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
+use std::fs;
+use std::path::PathBuf;
+
+const CODEX_CA_CERT_ENV: &str = "CODEX_CA_CERTIFICATE";
+const SSL_CERT_FILE_ENV: &str = "SSL_CERT_FILE";
 
 pub(crate) fn create_env_for_mcp_server(
     extra_env: Option<HashMap<OsString, OsString>>,
@@ -124,6 +130,55 @@ pub(crate) fn apply_default_headers(
     } else {
         builder.default_headers(default_headers.clone())
     }
+}
+
+pub(crate) fn build_rmcp_oauth_http_client(
+    default_headers: &HeaderMap,
+) -> Result<rmcp_reqwest::Client> {
+    let mut builder = rmcp_reqwest::Client::builder();
+    if !default_headers.is_empty() {
+        builder = builder.default_headers(to_rmcp_header_map(default_headers)?);
+    }
+    if let Some((source_env, path)) = configured_ca_bundle_path() {
+        let bytes = fs::read(&path).with_context(|| {
+            format!(
+                "failed to read CA certificate file {} selected by {source_env}",
+                path.display()
+            )
+        })?;
+        let certificates =
+            rmcp_reqwest::Certificate::from_pem_bundle(&bytes).with_context(|| {
+                format!(
+                    "failed to load CA certificates from {} selected by {source_env}",
+                    path.display()
+                )
+            })?;
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    Ok(builder.build()?)
+}
+
+fn configured_ca_bundle_path() -> Option<(&'static str, PathBuf)> {
+    let codex_ca = env::var_os(CODEX_CA_CERT_ENV).filter(|value| !value.is_empty());
+    if let Some(path) = codex_ca {
+        return Some((CODEX_CA_CERT_ENV, PathBuf::from(path)));
+    }
+    let ssl_cert_file = env::var_os(SSL_CERT_FILE_ENV).filter(|value| !value.is_empty());
+    ssl_cert_file.map(|path| (SSL_CERT_FILE_ENV, PathBuf::from(path)))
+}
+
+fn to_rmcp_header_map(default_headers: &HeaderMap) -> Result<rmcp_reqwest::header::HeaderMap> {
+    let mut headers = rmcp_reqwest::header::HeaderMap::new();
+    for (name, value) in default_headers {
+        let name = rmcp_reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes())
+            .with_context(|| format!("invalid HTTP header name `{name}`"))?;
+        let value = rmcp_reqwest::header::HeaderValue::from_bytes(value.as_bytes())
+            .with_context(|| format!("invalid HTTP header value for `{name}`"))?;
+        headers.insert(name, value);
+    }
+    Ok(headers)
 }
 
 #[cfg(unix)]

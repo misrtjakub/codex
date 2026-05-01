@@ -7697,6 +7697,10 @@ impl From<McpServerElicitationRequestResponse> for rmcp::model::CreateElicitatio
         Self {
             action: value.action.into(),
             content: value.content,
+            meta: value.meta.and_then(|meta| match meta {
+                JsonValue::Object(map) => Some(rmcp::model::Meta(map)),
+                _ => None,
+            }),
         }
     }
 }
@@ -7706,7 +7710,7 @@ impl From<rmcp::model::CreateElicitationResult> for McpServerElicitationRequestR
         Self {
             action: value.action.into(),
             content: value.content,
-            meta: None,
+            meta: value.meta.map(|meta| JsonValue::Object(meta.0)),
         }
     }
 }
@@ -9746,6 +9750,10 @@ mod tests {
             content: Some(json!({
                 "confirmed": true,
             })),
+            meta: Some(rmcp::model::Meta(serde_json::Map::from_iter([(
+                "requestId".to_string(),
+                json!("elicitation-123"),
+            )]))),
         };
 
         let v2_response = McpServerElicitationRequestResponse::from(rmcp_result.clone());
@@ -9756,7 +9764,9 @@ mod tests {
                 content: Some(json!({
                     "confirmed": true,
                 })),
-                meta: None,
+                meta: Some(json!({
+                    "requestId": "elicitation-123",
+                })),
             }
         );
         assert_eq!(
