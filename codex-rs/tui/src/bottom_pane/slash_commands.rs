@@ -5,8 +5,6 @@
 //! and ensures they stay in sync.
 use std::str::FromStr;
 
-use codex_utils_fuzzy_match::fuzzy_match;
-
 use crate::slash_command::SlashCommand;
 use crate::slash_command::built_in_slash_commands;
 
@@ -59,11 +57,12 @@ pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Op
     .then_some(cmd)
 }
 
-/// Whether any visible built-in fuzzily matches the provided prefix.
+/// Whether any visible built-in command starts with the provided prefix.
 pub(crate) fn has_builtin_prefix(name: &str, flags: BuiltinCommandFlags) -> bool {
+    let name_lower = name.to_lowercase();
     builtins_for_input(flags)
         .into_iter()
-        .any(|(command_name, _)| fuzzy_match(command_name, name).is_some())
+        .any(|(command_name, _)| command_name.starts_with(&name_lower))
 }
 
 #[cfg(test)]
@@ -98,6 +97,12 @@ mod tests {
             find_builtin_command("clear", all_enabled_flags()),
             Some(SlashCommand::Clear)
         );
+    }
+
+    #[test]
+    fn builtin_prefix_matching_is_prefix_only() {
+        assert!(has_builtin_prefix("com", all_enabled_flags()));
+        assert!(!has_builtin_prefix("ac", all_enabled_flags()));
     }
 
     #[test]

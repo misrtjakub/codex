@@ -9965,11 +9965,11 @@ mod tests {
             "'/re' should activate slash popup via prefix match"
         );
 
-        // Case 3: fuzzy match "/ac" (subsequence of /compact and /feedback)
+        // Case 3: fuzzy-only match "/ac" should not open an empty popup.
         composer.set_text_content("/ac".to_string(), Vec::new(), Vec::new());
         assert!(
-            matches!(composer.active_popup, ActivePopup::Command(_)),
-            "'/ac' should activate slash popup via fuzzy match"
+            matches!(composer.active_popup, ActivePopup::None),
+            "'/ac' should not activate slash popup because command filtering is prefix-only"
         );
 
         // Case 4: invalid prefix "/zzz" – still allowed to open popup if it
