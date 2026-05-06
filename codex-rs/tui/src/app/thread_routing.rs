@@ -628,6 +628,10 @@ impl App {
                 );
                 Ok(true)
             }
+            AppCommand::AddToHistory { text } => {
+                self.append_message_history_entry(thread_id, text.to_string());
+                Ok(true)
+            }
             AppCommand::Compact => {
                 app_server.thread_compact_start(thread_id).await?;
                 Ok(true)
